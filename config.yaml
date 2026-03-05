@@ -1,0 +1,22 @@
+# GainSightAI Configuration
+
+# Apache log file settings
+log_file: "loggerSetup/live_apache.log"
+source_log_file: "loggerSetup/apache_access.2025.12.11.log"
+
+# Ollama settings
+ollama_model: "llama2"  # Options: llama2, mistral, codellama, llama3
+ollama_host: "http://localhost:11434"
+
+# Dashboard settings
+refresh_interval: 5  # seconds
+max_recent_logs: 10000  # number of recent log entries to keep in memory for live view
+
+# Analysis thresholds
+error_threshold: 10.0  # Error rate percentage threshold for alerts
+suspicious_ip_threshold: 0.3  # Percentage of requests from single IP to trigger alert
+high_404_threshold: 0.2  # Percentage of 404 errors to trigger alert
+
+# MCP Server settings
+mcp_server_port: 8765
+mcp_server_host: "localhost"
