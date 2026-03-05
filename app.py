@@ -83,6 +83,10 @@ if 'recent_summary' not in st.session_state:
     st.session_state.recent_summary = None
 if 'anomaly_report' not in st.session_state:
     st.session_state.anomaly_report = None
+if 'notification_message' not in st.session_state:
+    st.session_state.notification_message = None
+if 'notification_icon' not in st.session_state:
+    st.session_state.notification_icon = None
 
 
 def load_config():
@@ -327,10 +331,8 @@ def main():
                 st.session_state.monitor.is_running = False
             st.session_state.monitor = None
             st.session_state.monitoring_active = False
-            try:
-                st.toast("Monitoring stopped", icon="🔴")
-            except Exception:
-                st.sidebar.info("Monitoring stopped")
+            st.session_state.notification_message = "Monitoring stopped"
+            st.session_state.notification_icon = "🔴"
             st.rerun()
     else:
         start_btn = st.sidebar.button("🟢 Start Monitoring", key="start_monitor", help="Click to start monitoring", width='stretch')
@@ -338,10 +340,8 @@ def main():
             init_monitor(log_file, config.get('max_recent_logs', 10000))
             init_analyzer(ollama_model)
             st.session_state.monitoring_active = True
-            try:
-                st.toast("Monitoring started", icon="🟢")
-            except Exception:
-                st.sidebar.success("Monitoring started!")
+            st.session_state.notification_message = "Monitoring started"
+            st.session_state.notification_icon = "🟢"
             st.rerun()
     
     # Help section in sidebar
@@ -362,17 +362,25 @@ def main():
         - For AI features, ensure Ollama is running and the model is available.
         """)
 
+    # Display notification if pending
+    if st.session_state.notification_message:
+        st.toast(st.session_state.notification_message, icon=st.session_state.notification_icon, duration=5)
+        st.session_state.notification_message = None
+        st.session_state.notification_icon = None
+    
     # Main content
+    st.image("NiceLogo.png", width=100)
     st.title("📊 GainSightAI - Apache Log Analyzer")
     st.markdown("Real-time Apache log analysis with AI-powered insights")
     
     # Tabs
-    tab1, tab2, tab3, tab4, tab5 = st.tabs([
+    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
         "📈 Dashboard", 
         "🔍 Live Logs", 
         "🤖 AI Insights",
         "🔒 Security",
-        "💬 Chat"
+        "💬 Chat",
+        "📤 Export Report"
     ])
     
     # Initialize components only if monitoring is active
@@ -385,6 +393,7 @@ def main():
         entries = st.session_state.parser.parse_file(log_file)
         metrics = st.session_state.parser.get_metrics(entries)
         recent_entries = st.session_state.monitor.get_recent_entries()
+        st.session_state.last_update = datetime.now()
     else:
         entries = []
         metrics = {}
@@ -501,36 +510,43 @@ def main():
         
         with col1:
             if st.button("📊 Generate Insights", width='stretch'):
+                start_time = time.time()
                 with st.spinner("Analyzing logs with AI..."):
                     from mcp_server import LogAnalysisMCPServer
                     mcp = LogAnalysisMCPServer()
-                    anomalies = mcp._detect_anomalies(entries, config.get('error_threshold', 10.0))
+                    # Limit to last 500 entries for faster processing
+                    limited_entries = entries[-500:] if len(entries) > 500 else entries
+                    anomalies = mcp._detect_anomalies(limited_entries, config.get('error_threshold', 10.0))
                     
                     if st.session_state.analyzer:
                         insights = st.session_state.analyzer.generate_insights(metrics, anomalies)
                         st.session_state.generated_insights = insights
                         st.session_state.generated_anomalies = anomalies
+                        elapsed = time.time() - start_time
+                        st.session_state.notification_message = f"AI Insights generated! Anomalies: {anomalies.get('anomalies_found', 0)}. Navigate to 'AI Insights' tab. Time taken: {elapsed:.1f}s"
+                        st.session_state.notification_icon = "🤖"
                         st.rerun()
         
         with col2:
             if st.button("🚨 Error Summary", width='stretch'):
+                start_time = time.time()
                 with st.spinner("Analyzing errors..."):
-                    # Filter error entries (4xx and 5xx)
-                    error_entries = [e for e in entries if e['status'] >= 400]
+                    # Filter error entries (4xx and 5xx) - limit to last 50 for speed
+                    error_entries = [e for e in entries if e['status'] >= 400][-50:]
                     
                     if error_entries and st.session_state.analyzer:
                         error_metrics = st.session_state.parser.get_metrics(error_entries)
-                        prompt = f"""Analyze these error logs and provide insights:
+                        # Shorter, more focused prompt
+                        prompt = f"""Analyze these error logs briefly:
 
 Total Errors: {len(error_entries)}
 Error Status Codes: {error_metrics.get('status_codes', {})}
-Top IPs with Errors: {error_metrics.get('top_ips', [])[:5]}
+Top IPs: {error_metrics.get('top_ips', [])[:3]}
 
 Provide:
-1. Most common errors and their causes
-2. Affected resources/URLs
-3. Recommended fixes
-4. Priority actions"""
+1. Most common error
+2. Main cause
+3. Quick fix"""
                         
                         from ollama_analyzer import OllamaAnalyzer
                         response = st.session_state.analyzer.client.generate(
@@ -539,6 +555,9 @@ Provide:
                             stream=False
                         )
                         st.session_state.error_summary = response['response']
+                        elapsed = time.time() - start_time
+                        st.session_state.notification_message = f"Error summary generated! Errors: {len(error_entries)}. Go to 'AI Insights' tab. Time taken: {elapsed:.1f}s"
+                        st.session_state.notification_icon = "🚨"
                         st.rerun()
                     elif not error_entries:
                         st.session_state.error_summary = "✅ No errors found in the current logs!"
@@ -546,6 +565,7 @@ Provide:
         
         with col3:
             if st.button("⏱️ Last 5 Min Summary", width='stretch'):
+                start_time = time.time()
                 with st.spinner("Analyzing recent activity..."):
                     # Filter last 5 minutes
                     five_min_ago = datetime.now() - timedelta(minutes=5)
@@ -553,18 +573,14 @@ Provide:
                     
                     if recent_entries and st.session_state.analyzer:
                         recent_metrics = st.session_state.parser.get_metrics(recent_entries)
-                        prompt = f"""Summarize the last 5 minutes of activity:
+                        # Shorter prompt for faster response
+                        prompt = f"""Summarize last 5 minutes:
 
-Total Requests: {len(recent_entries)}
+Requests: {len(recent_entries)}
 Status Codes: {recent_metrics.get('status_codes', {})}
-HTTP Methods: {recent_metrics.get('methods', {})}
 Error Rate: {recent_metrics.get('error_rate', 0):.2f}%
-Data Transferred: {recent_metrics.get('total_bytes', 0) / 1024:.2f} KB
 
-Provide a concise summary of:
-1. Activity level
-2. Any issues or anomalies
-3. Notable patterns"""
+Briefly note: Activity level, any issues, key pattern."""
                         
                         response = st.session_state.analyzer.client.generate(
                             model=st.session_state.analyzer.model,
@@ -572,6 +588,9 @@ Provide a concise summary of:
                             stream=False
                         )
                         st.session_state.recent_summary = response['response']
+                        elapsed = time.time() - start_time
+                        st.session_state.notification_message = f"Last 5 min summary generated! Entries: {len(recent_entries)}. Go to 'AI Insights' tab. Time taken: {elapsed:.1f}s"
+                        st.session_state.notification_icon = "⏱️"
                         st.rerun()
                     elif not recent_entries:
                         st.session_state.recent_summary = "📭 No activity in the last 5 minutes."
@@ -579,21 +598,24 @@ Provide a concise summary of:
         
         with col4:
             if st.button("🔍 Detect Anomalies", width='stretch'):
+                start_time = time.time()
                 with st.spinner("Detecting anomalies..."):
                     from mcp_server import LogAnalysisMCPServer
                     mcp = LogAnalysisMCPServer()
-                    anomalies = mcp._detect_anomalies(entries, config.get('error_threshold', 10.0))
+                    # Limit to last 500 entries for faster processing
+                    limited_entries = entries[-500:] if len(entries) > 500 else entries
+                    anomalies = mcp._detect_anomalies(limited_entries, config.get('error_threshold', 10.0))
                     
                     if st.session_state.analyzer and anomalies.get('anomalies'):
-                        prompt = f"""Analyze these detected anomalies:
+                        # Shorter prompt for faster response
+                        prompt = f"""Analyze these anomalies:
 
 {anomalies}
 
-Provide:
-1. Severity assessment
-2. Potential impact
-3. Root cause analysis
-4. Immediate actions needed"""
+Briefly provide:
+1. Severity
+2. Impact
+3. Fix"""
                         
                         response = st.session_state.analyzer.client.generate(
                             model=st.session_state.analyzer.model,
@@ -602,6 +624,9 @@ Provide:
                         )
                         st.session_state.anomaly_report = response['response']
                         st.session_state.generated_anomalies = anomalies
+                        elapsed = time.time() - start_time
+                        st.session_state.notification_message = f"Anomaly report generated! Anomalies: {anomalies.get('anomalies_found', 0)}. Go to 'AI Insights' tab. Time taken: {elapsed:.1f}s"
+                        st.session_state.notification_icon = "🔍"
                         st.rerun()
                     else:
                         st.session_state.anomaly_report = "✅ No anomalies detected!"
@@ -610,14 +635,20 @@ Provide:
         
         with col5:
             if st.button("🔄 Traffic Trends", width='stretch'):
+                start_time = time.time()
                 with st.spinner("Analyzing traffic patterns..."):
                     from mcp_server import LogAnalysisMCPServer
                     mcp = LogAnalysisMCPServer()
-                    patterns = mcp._analyze_patterns(entries)
+                    # Limit to last 500 entries for faster processing
+                    limited_entries = entries[-500:] if len(entries) > 500 else entries
+                    patterns = mcp._analyze_patterns(limited_entries)
                     
                     if st.session_state.analyzer:
                         trends = st.session_state.analyzer.analyze_traffic_trends(patterns)
                         st.session_state.generated_trends = trends
+                        elapsed = time.time() - start_time
+                        st.session_state.notification_message = f"Traffic trends generated! Go to 'AI Insights' tab. Time taken: {elapsed:.1f}s"
+                        st.session_state.notification_icon = "🔄"
                         st.rerun()
         
         # Clear button in its own row
@@ -689,14 +720,21 @@ Provide:
         st.header("🔒 Security Analysis")
         
         if st.button("Run Security Analysis"):
+            start_time = time.time()
             with st.spinner("Performing security analysis..."):
                 from mcp_server import LogAnalysisMCPServer
                 mcp = LogAnalysisMCPServer()
-                anomalies = mcp._detect_anomalies(entries, 5.0)
+                # Limit to last 500 entries for faster processing
+                limited_entries = entries[-500:] if len(entries) > 500 else entries
+                anomalies = mcp._detect_anomalies(limited_entries, 5.0)
                 
                 if st.session_state.analyzer:
-                    security_report = st.session_state.analyzer.security_analysis(entries, anomalies)
+                    security_report = st.session_state.analyzer.security_analysis(limited_entries, anomalies)
                     st.session_state.security_report = security_report
+                    elapsed = time.time() - start_time
+                    st.session_state.notification_message = f"Security analysis generated! Go to 'Security' tab. Time taken: {elapsed:.1f}s"
+                    st.session_state.notification_icon = "🔒"
+                    st.rerun()
         
         # Display stored security report
         if st.session_state.security_report:
@@ -739,6 +777,68 @@ Provide:
                     })
                     st.rerun()
     
+
+    # Export Report Tab
+    with tab6:
+        st.header("📤 Export HTML Report")
+        st.markdown("Generate a downloadable HTML report with AI insights, security analysis, charts, and top logs.")
+
+        # Prepare report content
+        report_title = "<h1>GainSightAI Apache Log Analysis Report</h1>"
+        report_date = f"<p><b>Date:</b> {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}</p>"
+
+        # AI Insights
+        ai_insights = st.session_state.generated_insights or "No AI insights generated yet."
+        ai_section = f"<h2>AI Insights</h2><div>{ai_insights}</div>"
+
+        # Security Analysis
+        security_report = st.session_state.security_report or "No security analysis available."
+        security_section = f"<h2>Security Analysis</h2><div>{security_report}</div>"
+
+        # Status Code Chart
+        status_chart = create_status_chart(metrics)
+        status_chart_html = ""
+        if status_chart:
+            status_chart_html = status_chart.to_html(full_html=False, include_plotlyjs='cdn')
+            st.markdown("<h3>Status Code Distribution</h3>", unsafe_allow_html=True)
+            st.plotly_chart(status_chart, width='stretch', key="export_status_chart")
+
+        # Top Logs Table
+        top_logs_html = ""
+        if entries:
+            top_webstation = sorted([e for e in entries if '/TV4/remoting' not in e.get('url', '')], key=lambda e: e.get('response_time', 0), reverse=True)[:5]
+            top_rcp = sorted([e for e in entries if '/TV4/remoting' in e.get('url', '')], key=lambda e: e.get('response_time', 0), reverse=True)[:5]
+            webstation_df = pd.DataFrame([
+                {"URL": e.get('url', ''), "Execution Time": e.get('response_time', 0)} for e in top_webstation
+            ])
+            rcp_df = pd.DataFrame([
+                {"URL": e.get('url', ''), "Execution Time": e.get('response_time', 0)} for e in top_rcp
+            ])
+            st.markdown("<h3>Top 5 Webstation URLs</h3>", unsafe_allow_html=True)
+            st.dataframe(webstation_df, width=700, hide_index=True)
+            st.markdown("<h3>Top 5 RCP URLs</h3>", unsafe_allow_html=True)
+            st.dataframe(rcp_df, width=700, hide_index=True)
+            top_logs_html = f"<h3>Top 5 Webstation URLs</h3>{webstation_df.to_html(index=False)}<h3>Top 5 RCP URLs</h3>{rcp_df.to_html(index=False)}"
+
+        # Assemble HTML report
+        html_report = f"""
+        {report_title}
+        {report_date}
+        {ai_section}
+        {security_section}
+        <h2>Status Code Distribution</h2>
+        {status_chart_html}
+        {top_logs_html}
+        """
+
+        # Download button
+        st.download_button(
+            label="Download HTML Report",
+            data=html_report,
+            file_name=f"GainSightAI_Report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.html",
+            mime="text/html"
+        )
+
     # Auto refresh only if monitoring is active
     if auto_refresh and st.session_state.monitoring_active:
         time.sleep(refresh_interval)

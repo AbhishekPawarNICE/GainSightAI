@@ -19,11 +19,15 @@ class LogAnalysisMCPServer:
         self.parser = ApacheLogParser()
         self.current_log_path = None
         self.cached_entries = []
+        self.cached_metrics = None
+        self.cache_timestamp = None
         
         # Register tools
         self._register_tools()
     
     def _register_tools(self):
+        import logging
+        logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
         """Register MCP tools for log analysis."""
         
         @self.server.list_tools()
@@ -93,21 +97,59 @@ class LogAnalysisMCPServer:
                         },
                         "required": ["filepath"]
                     }
+                ),
+                Tool(
+                    name="quick_summary",
+                    description="Get a quick summary of recent logs (last 100 entries) for fast analysis",
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "filepath": {
+                                "type": "string",
+                                "description": "Path to Apache log file"
+                            },
+                            "count": {
+                                "type": "integer",
+                                "description": "Number of recent entries to analyze (default 100)"
+                            }
+                        },
+                        "required": ["filepath"]
+                    }
+                ),
+                Tool(
+                    name="get_error_logs",
+                    description="Quickly extract only error logs (4xx and 5xx status codes)",
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "filepath": {
+                                "type": "string",
+                                "description": "Path to Apache log file"
+                            },
+                            "limit": {
+                                "type": "integer",
+                                "description": "Maximum number of error entries to return (default 50)"
+                            }
+                        },
+                        "required": ["filepath"]
+                    }
                 )
             ]
         
         @self.server.call_tool()
         async def call_tool(name: str, arguments: Any) -> List[TextContent]:
-            """Handle tool calls."""
+            """Handle tool calls and log AI/ollama contributions."""
+            import logging
+            logging.info(f"[MCP TOOL] Invoked: {name} | Arguments: {arguments}")
             
             if name == "parse_logs":
                 filepath = arguments.get("filepath")
                 tail_lines = arguments.get("tail_lines")
-                
+                logging.info(f"[MCP TOOL: parse_logs] Parsing logs from {filepath} (tail_lines={tail_lines})")
                 entries = self.parser.parse_file(filepath, tail_lines)
                 self.cached_entries = entries
                 self.current_log_path = filepath
-                
+                logging.info(f"[MCP TOOL: parse_logs] Parsed {len(entries)} log entries.")
                 return [TextContent(
                     type="text",
                     text=json.dumps({
@@ -119,14 +161,29 @@ class LogAnalysisMCPServer:
             
             elif name == "get_metrics":
                 filepath = arguments.get("filepath")
+                logging.info(f"[MCP TOOL: get_metrics] Calculating metrics for {filepath}")
+                # Use cached metrics if available and recent
+                import time
+                current_time = time.time()
+                if (filepath == self.current_log_path and 
+                    self.cached_metrics and 
+                    self.cache_timestamp and 
+                    (current_time - self.cache_timestamp) < 10):  # Cache for 10 seconds
+                    logging.info(f"[MCP TOOL: get_metrics] Using cached metrics")
+                    return [TextContent(
+                        type="text",
+                        text=json.dumps(self.cached_metrics, indent=2)
+                    )]
                 
                 if filepath != self.current_log_path or not self.cached_entries:
-                    entries = self.parser.parse_file(filepath)
+                    # Only parse last 5000 lines for faster metrics
+                    entries = self.parser.parse_file(filepath, tail_lines=5000)
                     self.cached_entries = entries
                     self.current_log_path = filepath
-                
                 metrics = self.parser.get_metrics(self.cached_entries)
-                
+                self.cached_metrics = metrics
+                self.cache_timestamp = current_time
+                logging.info(f"[MCP TOOL: get_metrics] Metrics calculated: {metrics}")
                 return [TextContent(
                     type="text",
                     text=json.dumps(metrics, indent=2)
@@ -135,13 +192,20 @@ class LogAnalysisMCPServer:
             elif name == "detect_anomalies":
                 filepath = arguments.get("filepath")
                 threshold = arguments.get("threshold", 10.0)
-                
+                logging.info(f"[MCP TOOL: detect_anomalies] Detecting anomalies in {filepath} with threshold {threshold}")
                 if filepath != self.current_log_path or not self.cached_entries:
-                    entries = self.parser.parse_file(filepath, tail_lines=1000)
+                    # Reduce to 500 lines for faster anomaly detection
+                    entries = self.parser.parse_file(filepath, tail_lines=500)
                     self.cached_entries = entries
-                
                 anomalies = self._detect_anomalies(self.cached_entries, threshold)
-                
+                logging.info(f"[MCP TOOL: detect_anomalies] Anomalies detected: {anomalies}")
+                # Log Ollama contribution if available
+                try:
+                    from ollama_analyzer import OllamaAnalyzer
+                    ollama = OllamaAnalyzer()
+                    logging.info(f"[MCP TOOL: detect_anomalies] Ollama model used: {ollama.model}")
+                except Exception as e:
+                    logging.warning(f"Ollama not available: {e}")
                 return [TextContent(
                     type="text",
                     text=json.dumps(anomalies, indent=2)
@@ -149,19 +213,68 @@ class LogAnalysisMCPServer:
             
             elif name == "analyze_traffic_patterns":
                 filepath = arguments.get("filepath")
-                
+                logging.info(f"[MCP TOOL: analyze_traffic_patterns] Analyzing traffic patterns for {filepath}")
                 if filepath != self.current_log_path or not self.cached_entries:
-                    entries = self.parser.parse_file(filepath, tail_lines=1000)
+                    # Reduce to 500 lines for faster pattern analysis
+                    entries = self.parser.parse_file(filepath, tail_lines=500)
                     self.cached_entries = entries
-                
                 patterns = self._analyze_patterns(self.cached_entries)
-                
+                logging.info(f"[MCP TOOL: analyze_traffic_patterns] Traffic patterns: {patterns}")
+                # Log Ollama contribution if available
+                try:
+                    from ollama_analyzer import OllamaAnalyzer
+                    ollama = OllamaAnalyzer()
+                    logging.info(f"[MCP TOOL: analyze_traffic_patterns] Ollama model used: {ollama.model}")
+                except Exception as e:
+                    logging.warning(f"Ollama not available: {e}")
                 return [TextContent(
                     type="text",
                     text=json.dumps(patterns, indent=2)
                 )]
             
+            elif name == "quick_summary":
+                filepath = arguments.get("filepath")
+                count = arguments.get("count", 100)
+                logging.info(f"[MCP TOOL: quick_summary] Getting quick summary for {filepath} (last {count} entries)")
+                entries = self.parser.parse_file(filepath, tail_lines=count)
+                metrics = self.parser.get_metrics(entries)
+                summary = {
+                    "total_entries_analyzed": len(entries),
+                    "error_count": metrics.get('error_count', 0),
+                    "error_rate": metrics.get('error_rate', 0),
+                    "total_requests": metrics.get('total_requests', 0),
+                    "top_status_codes": dict(list(metrics.get('status_codes', {}).items())[:5]),
+                    "top_ips": metrics.get('top_ips', [])[:3]
+                }
+                logging.info(f"[MCP TOOL: quick_summary] Summary: {summary}")
+                return [TextContent(
+                    type="text",
+                    text=json.dumps(summary, indent=2)
+                )]
+            
+            elif name == "get_error_logs":
+                filepath = arguments.get("filepath")
+                limit = arguments.get("limit", 50)
+                logging.info(f"[MCP TOOL: get_error_logs] Extracting error logs from {filepath} (limit={limit})")
+                # Parse only recent logs to find errors faster
+                entries = self.parser.parse_file(filepath, tail_lines=1000)
+                error_entries = [e for e in entries if e['status'] >= 400][:limit]
+                error_summary = {
+                    "total_errors_found": len(error_entries),
+                    "error_entries": error_entries,
+                    "status_code_breakdown": {}
+                }
+                for entry in error_entries:
+                    status = entry['status']
+                    error_summary['status_code_breakdown'][status] = error_summary['status_code_breakdown'].get(status, 0) + 1
+                logging.info(f"[MCP TOOL: get_error_logs] Found {len(error_entries)} error entries")
+                return [TextContent(
+                    type="text",
+                    text=json.dumps(error_summary, indent=2)
+                )]
+            
             else:
+                logging.warning(f"[MCP TOOL] Unknown tool called: {name}")
                 return [TextContent(
                     type="text",
                     text=json.dumps({"error": f"Unknown tool: {name}"})

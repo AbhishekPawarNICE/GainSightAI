@@ -41,25 +41,19 @@ class OllamaAnalyzer:
         Returns:
             AI-generated insights text
         """
-        prompt = f"""You are an expert web server analyst. Analyze the following Apache log metrics and anomalies, then provide actionable insights.
+        prompt = f"""Apache log analysis:
 
 Metrics:
-- Total Requests: {metrics.get('total_requests', 0)}
+- Requests: {metrics.get('total_requests', 0)}
 - Error Rate: {metrics.get('error_rate', 0):.2f}%
-- Total Bytes Transferred: {metrics.get('total_bytes', 0)} bytes
-- Top Status Codes: {metrics.get('status_codes', {})}
-- HTTP Methods: {metrics.get('methods', {})}
+- Status Codes: {metrics.get('status_codes', {})}
 
-Anomalies Detected:
-{json.dumps(anomalies, indent=2)}
+Anomalies: {anomalies.get('anomalies_found', 0)} found
 
-Provide:
-1. Summary of current traffic health
-2. Key concerns or issues
-3. Recommended actions
-4. Potential security risks
-
-Keep your response concise and actionable."""
+Provide brief:
+1. Traffic health
+2. Key issue
+3. Quick action"""
 
         try:
             response = self.client.generate(
@@ -81,18 +75,15 @@ Keep your response concise and actionable."""
         Returns:
             AI-generated trend analysis
         """
-        prompt = f"""Analyze these web traffic patterns and provide insights:
+        prompt = f"""Traffic patterns:
 
-Traffic Patterns:
-{json.dumps(patterns, indent=2)}
+Peak Hour: {patterns.get('peak_hour', {}).get('hour', 0)}h ({patterns.get('peak_hour', {}).get('requests', 0)} req)
+Top URLs: {patterns.get('top_urls', [])[:3]}
 
-Identify:
-1. Peak usage times and patterns
-2. Most accessed resources
-3. Usage trends
-4. Optimization opportunities
-
-Be specific and actionable."""
+Briefly identify:
+1. Peak usage time
+2. Most accessed resource
+3. Optimization tip"""
 
         try:
             response = self.client.generate(
@@ -115,38 +106,37 @@ Be specific and actionable."""
         Returns:
             Security analysis report
         """
-        # Extract security-relevant data
+        # Extract security-relevant data - limit to last 50 entries for speed
         suspicious_patterns = []
         
-        for entry in entries[-100:]:  # Analyze last 100 entries
+        for entry in entries[-50:]:
             # Look for SQL injection attempts
             if 'SELECT' in entry['url'].upper() or 'UNION' in entry['url'].upper():
-                suspicious_patterns.append(f"Potential SQL injection: {entry['url']} from {entry['ip']}")
+                suspicious_patterns.append(f"SQL injection: {entry['url'][:30]} from {entry['ip']}")
             
             # Look for directory traversal
             if '../' in entry['url'] or '..\\' in entry['url']:
-                suspicious_patterns.append(f"Directory traversal attempt: {entry['url']} from {entry['ip']}")
+                suspicious_patterns.append(f"Directory traversal: {entry['url'][:30]} from {entry['ip']}")
             
             # Look for suspicious user agents
             ua = entry['user_agent'].lower()
             if 'bot' in ua or 'crawler' in ua or 'scanner' in ua:
-                suspicious_patterns.append(f"Bot/Scanner detected: {ua[:50]} from {entry['ip']}")
+                suspicious_patterns.append(f"Bot/Scanner: {ua[:30]} from {entry['ip']}")
         
-        prompt = f"""Perform a security analysis on these web server logs:
+        # Limit to 10 patterns
+        suspicious_patterns = suspicious_patterns[:10]
+        
+        prompt = f"""Security analysis:
 
-Suspicious Patterns Found:
-{chr(10).join(suspicious_patterns[:20])}
+Suspicious Patterns ({len(suspicious_patterns)}):
+{chr(10).join(suspicious_patterns)}
 
-Detected Anomalies:
-{json.dumps(anomalies, indent=2)}
+Anomalies: {anomalies.get('anomalies_found', 0)}
 
-Provide:
-1. Security risk assessment
-2. Potential attack vectors identified
-3. Recommended security measures
-4. Priority of threats
-
-Be specific about the threats and countermeasures."""
+Briefly provide:
+1. Risk level
+2. Main threat
+3. Quick fix"""
 
         try:
             response = self.client.generate(
